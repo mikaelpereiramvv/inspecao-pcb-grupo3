@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block titulo %}Assistente de Inspeção de PCBs{% endblock %} – Grupo 3</title>
-<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/css/style.css">
 </head>
 <body>
 <header class="topo">
@@ -14,7 +14,7 @@
   <nav aria-label="Navegação">
     {% if perfil == 'inspetor' %}<a href="/inspetor">Inspeção</a>{% endif %}
     {% if perfil in ('supervisor','tecnico') %}<a href="/painel">Painel</a>{% endif %}
-    {% if perfil == 'tecnico' %}<a href="/curadoria">Curadoria</a>{% endif %}
+    {% if perfil == 'tecnico' %}<a href="/curadoria">Curadoria</a><a href="/treinamento">Treinamento</a>{% endif %}
     <a href="/sair">Sair ({{ perfil }})</a>
   </nav>
   {% endif %}

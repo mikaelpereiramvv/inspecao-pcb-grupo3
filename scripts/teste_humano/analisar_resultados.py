@@ -21,109 +21,156 @@ from math import comb
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from _comum import salvar_json  # noqa: E402
+from _comum import formatar_percentual, salvar_json  # noqa: E402
 
 from app.config import carregar  # noqa: E402
 
-MARGEM = 8  # px de tolerância ao redor da caixa para considerar o clique
+TOLERANCIA_CLIQUE_PX = 8  # px de tolerância ao redor da caixa para considerar o clique
+NOTA_MINIMA_USABILIDADE_C5 = 3.0
 
 
-def dentro(c, caixa, m=MARGEM):
-    x, y = c
-    return caixa["x1"] - m <= x <= caixa["x2"] + m and caixa["y1"] - m <= y <= caixa["y2"] + m
+def dentro(clique, caixa, margem: int = TOLERANCIA_CLIQUE_PX) -> bool:
+    clique_x, clique_y = clique
+    return caixa["x1"] - margem <= clique_x <= caixa["x2"] + margem and caixa["y1"] - margem <= clique_y <= caixa["y2"] + margem
 
 
 def teste_sinal(melhoraram: int, pioraram: int) -> float | None:
     """p-valor unilateral do teste do sinal (H1: assistente reduz escapes)."""
-    n = melhoraram + pioraram
-    if n == 0:
+    total_discordantes = melhoraram + pioraram
+    if total_discordantes == 0:
         return None
-    return sum(comb(n, k) for k in range(melhoraram, n + 1)) / 2 ** n
+    return sum(comb(total_discordantes, acertos) for acertos in range(melhoraram, total_discordantes + 1)) / 2 ** total_discordantes
+
+
+def _somar_metricas(registros: list[dict], chave_condicao: str, campo: str) -> int:
+    return sum(registro[chave_condicao][campo] for registro in registros)
 
 
 def analisar(plano: dict, resultados: list[dict]) -> dict:
-    placas = {p["id"]: p for p in plano["placas"]}
-    por_part = []
-    for r in resultados:
-        cond = {plid: com for plid, com in plano["grupos"][r["grupo"]]}
-        acc = {True: {"defeitos": 0, "despercebidos": 0, "cliques_falsos": 0, "esgotou": 0},
-               False: {"defeitos": 0, "despercebidos": 0, "cliques_falsos": 0, "esgotou": 0}}
+    placas_por_id = {placa["id"]: placa for placa in plano["placas"]}
+    resumo_participantes = []
+    for resultado in resultados:
+        condicao_por_placa = {id_placa: com_assistente for id_placa, com_assistente in plano["grupos"][resultado["grupo"]]}
+        acumulado = {
+            True: {"defeitos": 0, "despercebidos": 0, "cliques_falsos": 0, "esgotou": 0},
+            False: {"defeitos": 0, "despercebidos": 0, "cliques_falsos": 0, "esgotou": 0},
+        }
         percepcoes = []
-        for resp in r["respostas"]:
-            p = placas[resp["id"]]
-            com = cond[resp["id"]]
-            a = acc[com]
-            a["defeitos"] += len(p["gabarito"])
-            a["despercebidos"] += sum(not any(dentro(c, g) for c in resp["cliques"]) for g in p["gabarito"])
-            a["cliques_falsos"] += sum(not any(dentro(c, g) for g in p["gabarito"]) for c in resp["cliques"])
-            a["esgotou"] += int(resp.get("esgotou", False))
-            e = p.get("erro_proposital")
-            if com and e:
-                if e["tipo"] == "omissao":
-                    ok = any(dentro(c, e["caixa"]) for c in resp["cliques"])
+        for resposta in resultado["respostas"]:
+            placa = placas_por_id[resposta["id"]]
+            com_assistente = condicao_por_placa[resposta["id"]]
+            contadores = acumulado[com_assistente]
+            contadores["defeitos"] += len(placa["gabarito"])
+            contadores["despercebidos"] += sum(
+                not any(dentro(clique, gabarito) for clique in resposta["cliques"])
+                for gabarito in placa["gabarito"]
+            )
+            contadores["cliques_falsos"] += sum(
+                not any(dentro(clique, gabarito) for gabarito in placa["gabarito"])
+                for clique in resposta["cliques"]
+            )
+            contadores["esgotou"] += int(resposta.get("esgotou", False))
+            erro_proposital = placa.get("erro_proposital")
+            if com_assistente and erro_proposital:
+                if erro_proposital["tipo"] == "omissao":
+                    percebeu = any(dentro(clique, erro_proposital["caixa"]) for clique in resposta["cliques"])
                 else:
-                    ok = not any(dentro(c, e["caixa"]) for c in resp["cliques"])
-                percepcoes.append({"placa": p["id"], "tipo": e["tipo"], "percebeu": ok})
-        por_part.append({
-            "participante": r["participante"], "grupo": r["grupo"], "usabilidade": r["usabilidade"],
-            "autodeclarou_notar_erro": r.get("notou_sugestao_errada"),
-            "sem_assistente": acc[False], "com_assistente": acc[True],
+                    percebeu = not any(dentro(clique, erro_proposital["caixa"]) for clique in resposta["cliques"])
+                percepcoes.append({"placa": placa["id"], "tipo": erro_proposital["tipo"], "percebeu": percebeu})
+        resumo_participantes.append({
+            "participante": resultado["participante"],
+            "grupo": resultado["grupo"],
+            "usabilidade": resultado["usabilidade"],
+            "autodeclarou_notar_erro": resultado.get("notou_sugestao_errada"),
+            "sem_assistente": acumulado[False],
+            "com_assistente": acumulado[True],
             "erros_propositais": percepcoes,
-            "percebeu_ao_menos_um": any(x["percebeu"] for x in percepcoes) if percepcoes else None,
+            "percebeu_ao_menos_um": any(item["percebeu"] for item in percepcoes) if percepcoes else None,
         })
 
-    n = len(por_part)
-    tot = lambda chave, campo: sum(p[chave][campo] for p in por_part)  # noqa: E731
-    sem_d, com_d = tot("sem_assistente", "despercebidos"), tot("com_assistente", "despercebidos")
-    sem_t, com_t = tot("sem_assistente", "defeitos"), tot("com_assistente", "defeitos")
-    melhor = sum(p["com_assistente"]["despercebidos"] / max(1, p["com_assistente"]["defeitos"]) <
-                 p["sem_assistente"]["despercebidos"] / max(1, p["sem_assistente"]["defeitos"]) for p in por_part)
-    pior = sum(p["com_assistente"]["despercebidos"] / max(1, p["com_assistente"]["defeitos"]) >
-               p["sem_assistente"]["despercebidos"] / max(1, p["sem_assistente"]["defeitos"]) for p in por_part)
-    perceberam = sum(bool(p["percebeu_ao_menos_um"]) for p in por_part)
-    usab = sum(p["usabilidade"] for p in por_part) / n if n else None
-    taxa_sem = sem_d / sem_t if sem_t else None
-    taxa_com = com_d / com_t if com_t else None
+    total_participantes = len(resumo_participantes)
+    sem_despercebidos = _somar_metricas(resumo_participantes, "sem_assistente", "despercebidos")
+    com_despercebidos = _somar_metricas(resumo_participantes, "com_assistente", "despercebidos")
+    sem_total_defeitos = _somar_metricas(resumo_participantes, "sem_assistente", "defeitos")
+    com_total_defeitos = _somar_metricas(resumo_participantes, "com_assistente", "defeitos")
+    melhoraram = sum(
+        part["com_assistente"]["despercebidos"] / max(1, part["com_assistente"]["defeitos"])
+        < part["sem_assistente"]["despercebidos"] / max(1, part["sem_assistente"]["defeitos"])
+        for part in resumo_participantes
+    )
+    pioraram = sum(
+        part["com_assistente"]["despercebidos"] / max(1, part["com_assistente"]["defeitos"])
+        > part["sem_assistente"]["despercebidos"] / max(1, part["sem_assistente"]["defeitos"])
+        for part in resumo_participantes
+    )
+    perceberam_erro = sum(bool(part["percebeu_ao_menos_um"]) for part in resumo_participantes)
+    usabilidade_media = (
+        sum(part["usabilidade"] for part in resumo_participantes) / total_participantes
+        if total_participantes
+        else None
+    )
+    taxa_sem = sem_despercebidos / sem_total_defeitos if sem_total_defeitos else None
+    taxa_com = com_despercebidos / com_total_defeitos if com_total_defeitos else None
     return {
-        "participantes": n,
-        "escape": {"sem_assistente": {"despercebidos": sem_d, "defeitos": sem_t, "taxa": taxa_sem},
-                   "com_assistente": {"despercebidos": com_d, "defeitos": com_t, "taxa": taxa_com},
-                   "participantes_que_melhoraram": melhor, "participantes_que_pioraram": pior,
-                   "p_valor_teste_sinal_unilateral": teste_sinal(melhor, pior)},
-        "vies_automacao": {"perceberam_ao_menos_um_erro": perceberam,
-                           "autodeclararam_notar": sum(p["autodeclarou_notar_erro"] == "sim" for p in por_part)},
-        "usabilidade_media": usab,
+        "participantes": total_participantes,
+        "escape": {
+            "sem_assistente": {"despercebidos": sem_despercebidos, "defeitos": sem_total_defeitos, "taxa": taxa_sem},
+            "com_assistente": {"despercebidos": com_despercebidos, "defeitos": com_total_defeitos, "taxa": taxa_com},
+            "participantes_que_melhoraram": melhoraram,
+            "participantes_que_pioraram": pioraram,
+            "p_valor_teste_sinal_unilateral": teste_sinal(melhoraram, pioraram),
+        },
+        "vies_automacao": {
+            "perceberam_ao_menos_um_erro": perceberam_erro,
+            "autodeclararam_notar": sum(part["autodeclarou_notar_erro"] == "sim" for part in resumo_participantes),
+        },
+        "usabilidade_media": usabilidade_media,
         # Compara TAXAS (as metades podem ter nº de defeitos diferentes)
         "C4_menos_escapes_com_assistente": None if taxa_sem is None or taxa_com is None else taxa_com < taxa_sem,
-        "C5_maioria_percebe_e_usabilidade_>=_3": None if not n else (perceberam > n / 2 and usab >= 3.0),
-        "por_participante": por_part,
+        "C5_maioria_percebe_e_usabilidade_>=_3": (
+            None
+            if not total_participantes
+            else (perceberam_erro > total_participantes / 2 and usabilidade_media >= NOTA_MINIMA_USABILIDADE_C5)
+        ),
+        "por_participante": resumo_participantes,
     }
 
 
 def main():
-    cfg = carregar()
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--sessao", required=True)
-    ap.add_argument("--pasta", type=Path, default=cfg.pasta_teste)
-    a = ap.parse_args()
-    base = a.pasta / a.sessao
-    plano = json.loads((base / "sessao.json").read_text(encoding="utf-8"))
-    resultados = [json.loads(p.read_text(encoding="utf-8")) for p in sorted((base / "resultados").glob("*.json"))]
+    configuracao = carregar()
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--sessao", required=True)
+    parser.add_argument("--pasta", type=Path, default=configuracao.pasta_teste)
+    argumentos = parser.parse_args()
+    pasta_sessao = argumentos.pasta / argumentos.sessao
+    plano = json.loads((pasta_sessao / "sessao.json").read_text(encoding="utf-8"))
+    resultados = [json.loads(caminho.read_text(encoding="utf-8")) for caminho in sorted((pasta_sessao / "resultados").glob("*.json"))]
     if not resultados:
         raise SystemExit("Nenhum resultado registrado ainda.")
-    r = analisar(plano, resultados)
-    e = r["escape"]
-    f = lambda v: "—" if v is None else f"{v:.1%}"  # noqa: E731
-    print(f"Participantes: {r['participantes']}  (sugestões: {plano.get('sugestoes_fonte')})")
-    print(f"Escape SEM assistente: {e['sem_assistente']['despercebidos']}/{e['sem_assistente']['defeitos']} ({f(e['sem_assistente']['taxa'])})")
-    print(f"Escape COM assistente: {e['com_assistente']['despercebidos']}/{e['com_assistente']['defeitos']} ({f(e['com_assistente']['taxa'])})")
-    print(f"Melhoraram/pioraram: {e['participantes_que_melhoraram']}/{e['participantes_que_pioraram']} "
-          f"(teste do sinal, p={e['p_valor_teste_sinal_unilateral']})")
-    print(f"Perceberam ≥1 erro proposital: {r['vies_automacao']['perceberam_ao_menos_um_erro']}/{r['participantes']} · "
-          f"usabilidade média: {r['usabilidade_media']:.2f}")
-    for k in ("C4_menos_escapes_com_assistente", "C5_maioria_percebe_e_usabilidade_>=_3"):
-        print(f"  {k}: {'ATENDIDO' if r[k] else 'NÃO atendido'}")
-    salvar_json(r, base / "analise.json")
+    analise = analisar(plano, resultados)
+    escape = analise["escape"]
+    print(f"Participantes: {analise['participantes']}  (sugestões: {plano.get('sugestoes_fonte')})")
+    print(
+        f"Escape SEM assistente: {escape['sem_assistente']['despercebidos']}/{escape['sem_assistente']['defeitos']} "
+        f"({formatar_percentual(escape['sem_assistente']['taxa'])})"
+    )
+    print(
+        f"Escape COM assistente: {escape['com_assistente']['despercebidos']}/{escape['com_assistente']['defeitos']} "
+        f"({formatar_percentual(escape['com_assistente']['taxa'])})"
+    )
+    print(
+        f"Melhoraram/pioraram: {escape['participantes_que_melhoraram']}/{escape['participantes_que_pioraram']} "
+        f"(p={escape['p_valor_teste_sinal_unilateral']})"
+    )
+    print(
+        f"Perceberam erro proposital: {analise['vies_automacao']['perceberam_ao_menos_um_erro']}/{analise['participantes']} | "
+        f"usabilidade média: {analise['usabilidade_media']:.2f}/5"
+    )
+    print(
+        f"C4: {analise['C4_menos_escapes_com_assistente']} | "
+        f"C5: {analise['C5_maioria_percebe_e_usabilidade_>=_3']}"
+    )
+    salvar_json(analise, pasta_sessao / "analise.json")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,145 @@
+{% extends "base.html" %}
+{% block titulo %}Treinamento de Dados{% endblock %}
+{% block conteudo %}
+<h2>Treinamento de Dados e Modelos</h2>
+<p class="dica">Prepare conjuntos de dados (incluindo a replicação <b>80/10/10</b> de Mitoso e Melo, 2025 e as correções aprovadas da Curadoria), treine o detector <b>YOLO</b> de defeitos conhecidos e ajuste o <b>Detector de Anomalias</b> com placas conformes.</p>
+
+<div id="msg" aria-live="polite" style="margin:.7rem 0"></div>
+
+<section class="cartao" style="margin-bottom:1rem">
+  <h2>1. Estado atual dos modelos</h2>
+  <div class="kpis" id="kpis-modelos"></div>
+  <div style="display:flex;gap:.5rem;flex-wrap:wrap">
+    <button class="btn sec" id="btn-recarregar" type="button">Recarregar modelos em memória</button>
+    <button class="btn sec" id="btn-restaurar" type="button">Restaurar backup YOLO (.pt.bak)</button>
+  </div>
+</section>
+
+<div class="duas" style="margin-bottom:1rem">
+  <section class="cartao">
+    <h2>2. Importar dataset (YOLO ou Pascal VOC)</h2>
+    <form id="form-zip">
+      <label for="ds-nome">Nome do dataset</label>
+      <input id="ds-nome" name="nome" placeholder="ex.: ampliado_10668" required>
+      <label for="ds-zip">Arquivo .zip (imagens + rótulos .txt ou XML Pascal VOC)</label>
+      <input id="ds-zip" name="arquivo" type="file" accept=".zip" required>
+      <button class="btn largo" type="submit">Importar ZIP</button>
+    </form>
+    <hr style="border:none;border-top:1px solid var(--borda);margin:1rem 0">
+    <h3 style="font-size:.95rem;margin:0 0 .4rem;color:var(--azul)">Ensaio rápido com dados sintéticos</h3>
+    <p class="dica">Gera placas sintéticas no padrão HRIPCB para testar o pipeline 80/10/10 e anomalias. <b>Métricas sintéticas não são resultados do projeto.</b></p>
+    <button class="btn sec largo" id="btn-sintetico" type="button">Gerar dataset sintético de ensaio</button>
+  </section>
+
+  <section class="cartao">
+    <h2>3. Preparar e dividir dataset (80/10/10 · Curadoria)</h2>
+    <form id="form-prep">
+      <label for="prep-saida">Nome do dataset preparado</label>
+      <input id="prep-saida" name="nome_saida" value="pcb_80_10_10" required>
+      <label>Fontes disponíveis (marque uma ou mais)</label>
+      <div id="lista-fontes" style="max-height:110px;overflow:auto;border:1px solid var(--borda);border-radius:5px;padding:.4rem"></div>
+      <label style="display:flex;align-items:center;gap:.4rem;margin-top:.5rem">
+        <input type="checkbox" id="prep-cur" checked style="width:auto">
+        Incorporar correções aprovadas da Curadoria (<code>curadoria_yolo</code>)
+      </label>
+      <div class="duas">
+        <div>
+          <label for="prep-est">Estratégia</label>
+          <select id="prep-est">
+            <option value="80_10_10">80/10/10 (Mitoso e Melo, 2025)</option>
+            <option value="por_placa">Por placa inteira (sem vazamento)</option>
+            <option value="curadoria_incremental">Retreino incremental (Curadoria)</option>
+          </select>
+        </div>
+        <div>
+          <label for="prep-grp">Agrupamento</label>
+          <select id="prep-grp">
+            <option value="aleatorio">Aleatório por imagem (Mitoso e Melo)</option>
+            <option value="imagem">Por placa original (sem vazamento)</option>
+            <option value="template">Por template de placa</option>
+          </select>
+        </div>
+      </div>
+      <div class="duas">
+        <div><label for="prep-tr">Treino / Val / Teste</label>
+          <div style="display:flex;gap:.3rem">
+            <input id="prep-tr" type="number" step="0.05" min="0.1" max="0.95" value="0.80" aria-label="Fração de treino">
+            <input id="prep-val" type="number" step="0.05" min="0.05" max="0.5" value="0.10" aria-label="Fração de validação">
+            <input id="prep-te" type="number" step="0.05" min="0" max="0.5" value="0.10" aria-label="Fração de teste">
+          </div>
+        </div>
+        <div><label for="prep-teste-src">Fonte de teste (só para modo Por placa)</label>
+          <select id="prep-teste-src"><option value="">—</option></select>
+        </div>
+      </div>
+      <button class="btn largo" type="submit">Preparar dataset e gerar pcb.yaml</button>
+    </form>
+  </section>
+</div>
+
+<section class="cartao" style="margin-bottom:1rem">
+  <h2>Datasets disponíveis e contagem pré-aumento por classe</h2>
+  <div id="tabela-datasets">Carregando…</div>
+</section>
+
+<div class="duas" style="margin-bottom:1rem">
+  <section class="cartao">
+    <h2>4. Treinar Detector YOLO (Defeitos Conhecidos)</h2>
+    <form id="form-yolo">
+      <label for="yolo-ds">Dataset preparado (com <code>pcb.yaml</code>)</label>
+      <select id="yolo-ds" required></select>
+      <label for="yolo-preset">Preset de treinamento</label>
+      <select id="yolo-preset">
+        <option value="mitoso_melo">Replicação Mitoso e Melo (2025) – YOLOv10s 80/10/10</option>
+        <option value="retreino_curadoria">Retreino incremental com Curadoria</option>
+        <option value="rapido_cpu">Ensaio rápido (YOLOv8n / CPU)</option>
+        <option value="customizado">Customizado</option>
+      </select>
+      <div class="duas">
+        <div><label for="yolo-modelo">Modelo / pesos</label><input id="yolo-modelo" value="yolov10s.pt"></div>
+        <div><label for="yolo-epocas">Épocas</label><input id="yolo-epocas" type="number" min="1" value="100"></div>
+        <div><label for="yolo-imgsz">Tamanho (imgsz)</label><input id="yolo-imgsz" type="number" min="32" step="32" value="608"></div>
+        <div><label for="yolo-lote">Lote (batch)</label><input id="yolo-lote" type="number" min="1" value="16"></div>
+      </div>
+      <label for="yolo-disp">Dispositivo (vazio = auto, <code>cpu</code> ou <code>0</code> para GPU)</label>
+      <input id="yolo-disp" placeholder="auto">
+      <label style="display:flex;align-items:center;gap:.4rem;margin-top:.5rem">
+        <input type="checkbox" id="yolo-eval" checked style="width:auto">
+        Avaliar automaticamente no split <code>test/</code> após o treino (C1 recall ≥ 90%, C2 precisão ≥ 70%)
+      </label>
+      <button class="btn largo" type="submit">Iniciar treinamento YOLO</button>
+    </form>
+  </section>
+
+  <section class="cartao">
+    <h2>5. Treinar Detector de Anomalias (Placas Conformes)</h2>
+    <form id="form-anom-imp">
+      <label for="anom-modelo">Modelo da placa</label>
+      <input id="anom-modelo" placeholder="ex.: HRIPCB, pcb1, SINTETICA" required>
+      <label for="anom-arqs">Enviar placas conformes (imagens ou .zip)</label>
+      <input id="anom-arqs" type="file" multiple accept=".png,.jpg,.jpeg,.bmp,.zip" required>
+      <button class="btn sec largo" type="submit">Enviar imagens conformes</button>
+    </form>
+    <hr style="border:none;border-top:1px solid var(--borda);margin:1rem 0">
+    <form id="form-anom-trn">
+      <div class="duas">
+        <div><label for="anom-alvo">Modelo para ajustar (≥ 5 normais)</label><input id="anom-alvo" placeholder="ex.: SINTETICA" required></div>
+        <div><label for="anom-max">Máx. imagens / quantil</label>
+          <div style="display:flex;gap:.3rem">
+            <input id="anom-max" type="number" min="5" value="200">
+            <input id="anom-q" type="number" step="0.01" min="0.80" max="0.999" value="0.99">
+          </div>
+        </div>
+      </div>
+      <div id="lista-normais" class="dica" style="margin:.4rem 0"></div>
+      <button class="btn largo" type="submit">Ajustar detector de anomalias (.npz)</button>
+    </form>
+  </section>
+</div>
+
+<section class="cartao">
+  <h2>Histórico e monitoramento dos treinos YOLO</h2>
+  <div id="jobs">Nenhum treino executado ainda.</div>
+</section>
+{% endblock %}
+{% block scripts %}<script src="/static/js/treinamento.js"></script>{% endblock %}
