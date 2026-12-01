@@ -5,6 +5,9 @@ import csv
 import random
 from pathlib import Path
 
+PROPORCAO_TREINO_NORMAIS_VISA = 0.8
+PESO_EMPATE_AUROC = 0.5
+
 
 def particao(visa: Path, categoria: str, semente: int = 0) -> dict[str, list[tuple[Path, int, Path | None]]]:
     """Retorna {'train': [(img, rotulo, mascara)], 'test': [...]}; rótulo 1 = anomalia.
@@ -13,32 +16,38 @@ def particao(visa: Path, categoria: str, semente: int = 0) -> dict[str, list[tup
     """
     visa = Path(visa)
     csv_oficial = visa / "split_csv" / "1cls.csv"
-    out = {"train": [], "test": []}
+    particoes: dict[str, list[tuple[Path, int, Path | None]]] = {"train": [], "test": []}
     if csv_oficial.exists():
-        with open(csv_oficial, newline="") as f:
-            for r in csv.DictReader(f):
-                if r["object"].lower() != categoria.lower():
+        with open(csv_oficial, newline="") as arquivo_csv:
+            for registro in csv.DictReader(arquivo_csv):
+                if registro["object"].lower() != categoria.lower():
                     continue
-                mascara = visa / r["mask"] if r.get("mask") else None
-                out[r["split"]].append((visa / r["image"], int(r["label"] == "anomaly"), mascara))
-        return out
-    base = visa / categoria / "Data"
-    normais = sorted((base / "Images" / "Normal").glob("*"))
-    anomalas = sorted((base / "Images" / "Anomaly").glob("*"))
-    random.Random(semente).shuffle(normais)
-    corte = int(len(normais) * 0.8)
-    out["train"] = [(p, 0, None) for p in normais[:corte]]
-    out["test"] = [(p, 0, None) for p in normais[corte:]]
-    for p in anomalas:
-        m = base / "Masks" / "Anomaly" / (p.stem + ".png")
-        out["test"].append((p, 1, m if m.exists() else None))
-    return out
+                caminho_mascara = visa / registro["mask"] if registro.get("mask") else None
+                particoes[registro["split"]].append(
+                    (visa / registro["image"], int(registro["label"] == "anomaly"), caminho_mascara)
+                )
+        return particoes
+    pasta_dados = visa / categoria / "Data"
+    imagens_normais = sorted((pasta_dados / "Images" / "Normal").glob("*"))
+    imagens_anomalas = sorted((pasta_dados / "Images" / "Anomaly").glob("*"))
+    random.Random(semente).shuffle(imagens_normais)
+    indice_corte = int(len(imagens_normais) * PROPORCAO_TREINO_NORMAIS_VISA)
+    particoes["train"] = [(caminho, 0, None) for caminho in imagens_normais[:indice_corte]]
+    particoes["test"] = [(caminho, 0, None) for caminho in imagens_normais[indice_corte:]]
+    for caminho_anomala in imagens_anomalas:
+        caminho_mascara = pasta_dados / "Masks" / "Anomaly" / (caminho_anomala.stem + ".png")
+        particoes["test"].append((caminho_anomala, 1, caminho_mascara if caminho_mascara.exists() else None))
+    return particoes
 
 
 def auroc(scores: list[float], rotulos: list[int]) -> float | None:
-    pos = [s for s, r in zip(scores, rotulos) if r == 1]
-    neg = [s for s, r in zip(scores, rotulos) if r == 0]
-    if not pos or not neg:
+    scores_positivos = [score for score, rotulo in zip(scores, rotulos) if rotulo == 1]
+    scores_negativos = [score for score, rotulo in zip(scores, rotulos) if rotulo == 0]
+    if not scores_positivos or not scores_negativos:
         return None
-    vence = sum((p > n) + 0.5 * (p == n) for p in pos for n in neg)
-    return vence / (len(pos) * len(neg))
+    pares_ordenados_corretos = sum(
+        (positivo > negativo) + PESO_EMPATE_AUROC * (positivo == negativo)
+        for positivo in scores_positivos
+        for negativo in scores_negativos
+    )
+    return pares_ordenados_corretos / (len(scores_positivos) * len(scores_negativos))

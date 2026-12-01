@@ -18,21 +18,21 @@ Protótipo da **Arquitetura v1** descrita no documento *Projeto Final – Primei
 
 | Bloco da Figura 1 | Componente | Arquivo |
 |---|---|---|
-| 1. Entrada | Captura (upload; HRIPCB/VisA no protótipo), padronização 600×600 | `app/preprocess.py` |
-| 1. Entrada | Metadados produtivos: QR `LOTE;MODELO;TURNO;POSTO;ETAPA` ou simulados | `app/metadata.py` |
-| 2. Processamento | Pré-processamento: redimensionamento, normalização e integridade | `app/preprocess.py` |
-| 2. Processamento | Detector de defeitos conhecidos (YOLO, 6 classes, confiança) + inferência em blocos | `app/detector.py` |
-| 2. Processamento | Detector de anomalias (treinado só com placas conformes) | `app/anomaly.py` |
-| 3. Saída & Decisão Humana | Regra de sugestão Aprovar / Revisar / Reprovar (nunca decide sozinho) | `app/suggestion.py` |
-| 3. Saída & Decisão Humana | Imagem anotada acessível (contorno + texto, nunca só cor) | `app/annotate.py` |
-| 3. Saída & Decisão Humana | Interface Web do Inspetor: zoom, decisões, correções, cronômetro de 30 s | `app/templates/inspetor.html`, `app/static/inspetor.js` |
-| 3. Saída & Decisão Humana | "Revisar – 1ª vez": reanálise máx. 1x, < 3 s | `app/service.py` → `reprocessar()` |
-| 4. Armazenamento | Banco relacional (SQLite; PostgreSQL em fábrica) | `app/db.py` |
-| 4. Armazenamento | Storage de imagens com ID único, gravado antes do commit | `app/storage.py` |
-| 4. Armazenamento | LGPD: pseudônimo HMAC, anonimização em 90 dias | `app/lgpd.py`, `scripts/anonimizar.py` |
-| 5. Gestão & Retorno | Painel agregado (sem visão por inspetor) e alertas de reincidência | `app/dashboard.py`, `/painel` |
-| 5. Gestão & Retorno | Curadoria do Técnico e exportação YOLO para retreino | `app/curation.py`, `/curadoria` |
-| Laço de realimentação | Retreino com as correções curadas | `scripts/treinar_yolo.py` |
+| 1. Entrada | Captura (upload; HRIPCB/VisA no protótipo), padronização 600×600 | `app/visao/preprocess.py` |
+| 1. Entrada | Metadados produtivos: QR `LOTE;MODELO;TURNO;POSTO;ETAPA` ou simulados | `app/dados/metadata.py` |
+| 2. Processamento | Pré-processamento: redimensionamento, normalização e integridade | `app/visao/preprocess.py` |
+| 2. Processamento | Detector de defeitos conhecidos (YOLO, 6 classes, confiança) + inferência em blocos | `app/visao/detector.py` |
+| 2. Processamento | Detector de anomalias (treinado só com placas conformes) | `app/visao/anomaly.py` |
+| 3. Saída & Decisão Humana | Regra de sugestão Aprovar / Revisar / Reprovar (nunca decide sozinho) | `app/visao/suggestion.py` |
+| 3. Saída & Decisão Humana | Imagem anotada acessível (contorno + texto, nunca só cor) | `app/visao/annotate.py` |
+| 3. Saída & Decisão Humana | Interface Web do Inspetor: zoom, decisões, correções, cronômetro de 30 s | `app/templates/inspetor.html`, `app/static/js/inspetor.js` |
+| 3. Saída & Decisão Humana | "Revisar – 1ª vez": reanálise máx. 1x, < 3 s | `app/servicos/inspecao.py` → `reprocessar()` |
+| 4. Armazenamento | Banco relacional (SQLite; PostgreSQL em fábrica) | `app/dados/db.py` |
+| 4. Armazenamento | Storage de imagens com ID único, gravado antes do commit | `app/dados/storage.py` |
+| 4. Armazenamento | LGPD: pseudônimo HMAC, anonimização em 90 dias | `app/dados/lgpd.py`, `scripts/operacao/anonimizar.py` |
+| 5. Gestão & Retorno | Painel agregado (sem visão por inspetor) e alertas de reincidência | `app/servicos/painel.py`, `/painel` |
+| 5. Gestão & Retorno | Curadoria do Técnico e exportação YOLO para retreino | `app/servicos/curadoria.py`, `/curadoria` |
+| Laço de realimentação | Treinamento de dados (80/10/10, curadoria, YOLO + anomalias) | `app/servicos/treinamento.py`, `/treinamento`, `scripts/treino/treinar_yolo.py` |
 
 | Inspetor | Painel | Curadoria |
 |---|---|---|
@@ -56,7 +56,7 @@ uvicorn app.main:app --reload            # http://localhost:8000
 |---|---|---|
 | Inspetor de Qualidade | Tela de inspeção | código funcional (ex.: `INSP-07`), nunca nome |
 | Supervisor de Produção | Painel | PIN (`PCB_PIN_SUPERVISOR`, padrão `1234`) |
-| Técnico de Qualidade | Painel e curadoria | PIN (`PCB_PIN_TECNICO`, padrão `4321`) |
+| Técnico de Qualidade | Painel, curadoria e treinamento | PIN (`PCB_PIN_TECNICO`, padrão `4321`) |
 
 **Sem o modelo treinado** (`modelos/yolo_pcb.pt`), a aplicação abre em **modo contingência**. O inspetor faz a inspeção manual e a decisão continua sendo registrada, então a linha não para (Seção 12, risco "indisponibilidade").
 
@@ -82,37 +82,42 @@ Os conjuntos públicos não estão no repositório por causa do tamanho e das li
 
 ```bash
 # 1) VOC → YOLO
-python scripts/converter_voc_para_yolo.py --imagens HRIPCB/images  --anotacoes HRIPCB/Annotations  --saida datasets/hripcb_yolo
-python scripts/converter_voc_para_yolo.py --imagens AMPLIADO/images --anotacoes AMPLIADO/Annotations --saida datasets/ampliado_yolo
+python scripts/dados/converter_voc_para_yolo.py --imagens HRIPCB/images  --anotacoes HRIPCB/Annotations  --saida datasets/hripcb_yolo
+python scripts/dados/converter_voc_para_yolo.py --imagens AMPLIADO/images --anotacoes AMPLIADO/Annotations --saida datasets/ampliado_yolo
 
 # 2) Divisão POR PLACA (recortes derivados das placas de teste saem do treino → sem vazamento)
-python scripts/dividir_por_placa.py --treino datasets/ampliado_yolo --teste datasets/hripcb_yolo --saida datasets/pcb
+python scripts/dados/dividir_por_placa.py --treino datasets/ampliado_yolo --teste datasets/hripcb_yolo --saida datasets/pcb
 
-# 3) Treino (variante = decisão aberta 9.1)
-python scripts/treinar_yolo.py --dados datasets/pcb/pcb.yaml --modelo yolov10s.pt --epocas 100 --dispositivo 0
+# 2b) OU replicação 80/10/10 de Mitoso e Melo (2025) (com --agrupar aleatorio ou imagem/template)
+python scripts/dados/dividir_por_placa.py --modo 80_10_10 --origem datasets/ampliado_yolo --agrupar aleatorio --saida datasets/pcb_80_10_10
+
+# 3) Treino (variante = decisão aberta 9.1; --preset mitoso_melo usa YOLOv10s 100 épocas)
+python scripts/treino/treinar_yolo.py --dados datasets/pcb/pcb.yaml --preset mitoso_melo --dispositivo 0 --avaliar-teste
 
 # 4) Detector de anomalias (placas conformes do VisA)
-python scripts/ajustar_anomalias.py --visa datasets/VisA --categorias pcb1 pcb2 pcb3 pcb4
+python scripts/treino/ajustar_anomalias.py --visa datasets/VisA --categorias pcb1 pcb2 pcb3 pcb4
 ```
+
+Todo esse fluxo também pode ser operado diretamente na interface web em **`/treinamento`** (perfil Técnico de Qualidade), incluindo upload de ZIP (YOLO/VOC), mesclagem das correções da curadoria, treino YOLO em segundo plano com recarga a quente e ajuste do detector de anomalias.
 
 ## 4. Avaliação (Seções 10 e 11)
 
 | Aspecto (Seção 10) | Script | Critério (Seção 11) |
 |---|---|---|
-| 1. Desempenho técnico: recall, precisão, mAP@50 e mAP@50:95 por classe | `scripts/avaliar_deteccao.py` | C1 recall ≥ 90% · C2 precisão ≥ 70% |
-| 2. Robustez: ruído gaussiano e sal e pimenta (0,02, protocolo de Dias et al.) | `scripts/avaliar_robustez.py` | — |
-| 2. Anomalias: AUROC, taxa de detecção e falso alarme no VisA PCB1–4 | `scripts/avaliar_anomalias.py` | — |
-| 3. Latência ponta a ponta | `scripts/medir_latencia.py` | C3 média < 5 s |
+| 1. Desempenho técnico: recall, precisão, mAP@50 e mAP@50:95 por classe | `scripts/avaliacao/avaliar_deteccao.py` | C1 recall ≥ 90% · C2 precisão ≥ 70% |
+| 2. Robustez: ruído gaussiano e sal e pimenta (0,02, protocolo de Dias et al.) | `scripts/avaliacao/avaliar_robustez.py` | — |
+| 2. Anomalias: AUROC, taxa de detecção e falso alarme no VisA PCB1–4 | `scripts/avaliacao/avaliar_anomalias.py` | — |
+| 3. Latência ponta a ponta | `scripts/avaliacao/medir_latencia.py` | C3 média < 5 s |
 | 4. Escape humano com e sem assistente | `scripts/teste_humano/*` + `/teste/<sessão>` | C4 |
 | 5. Viés de automação e usabilidade (1 a 5) | `scripts/teste_humano/*` | C5 |
-| 6. Rastreabilidade do registro | `scripts/auditar_rastreabilidade.py` | % de inspeções completas |
+| 6. Rastreabilidade do registro | `scripts/avaliacao/auditar_rastreabilidade.py` | % de inspeções completas |
 
 ```bash
-python scripts/avaliar_deteccao.py  --imagens datasets/pcb/test/images --rotulos datasets/pcb/test/labels
-python scripts/avaliar_robustez.py  --imagens datasets/pcb/test/images --rotulos datasets/pcb/test/labels
-python scripts/avaliar_anomalias.py --visa datasets/VisA
-python scripts/medir_latencia.py    --imagens datasets/pcb/test/images --n 50
-python scripts/auditar_rastreabilidade.py
+python scripts/avaliacao/avaliar_deteccao.py  --imagens datasets/pcb/test/images --rotulos datasets/pcb/test/labels
+python scripts/avaliacao/avaliar_robustez.py  --imagens datasets/pcb/test/images --rotulos datasets/pcb/test/labels
+python scripts/avaliacao/avaliar_anomalias.py --visa datasets/VisA
+python scripts/avaliacao/medir_latencia.py    --imagens datasets/pcb/test/images --n 50
+python scripts/avaliacao/auditar_rastreabilidade.py
 ```
 
 Os resultados ficam em `resultados/*.json`.
@@ -133,11 +138,11 @@ python scripts/teste_humano/analisar_resultados.py --sessao S1
 
 ```bash
 python scripts/demo/gerar_dados_sinteticos.py --saida datasets/sintetico
-python scripts/converter_voc_para_yolo.py --imagens datasets/sintetico/inteiras/images  --anotacoes datasets/sintetico/inteiras/Annotations  --saida datasets/sintetico/yolo_inteiras
-python scripts/converter_voc_para_yolo.py --imagens datasets/sintetico/recortes/images  --anotacoes datasets/sintetico/recortes/Annotations  --saida datasets/sintetico/yolo_recortes
-python scripts/dividir_por_placa.py --treino datasets/sintetico/yolo_recortes --teste datasets/sintetico/yolo_inteiras --saida datasets/sintetico/pcb
-python scripts/treinar_yolo.py --dados datasets/sintetico/pcb/pcb.yaml --modelo yolov8n.yaml --epocas 30 --dispositivo cpu
-python scripts/ajustar_anomalias.py --pasta-normais datasets/sintetico/normais --modelo-placa SINTETICA
+python scripts/dados/converter_voc_para_yolo.py --imagens datasets/sintetico/inteiras/images  --anotacoes datasets/sintetico/inteiras/Annotations  --saida datasets/sintetico/yolo_inteiras
+python scripts/dados/converter_voc_para_yolo.py --imagens datasets/sintetico/recortes/images  --anotacoes datasets/sintetico/recortes/Annotations  --saida datasets/sintetico/yolo_recortes
+python scripts/dados/dividir_por_placa.py --treino datasets/sintetico/yolo_recortes --teste datasets/sintetico/yolo_inteiras --saida datasets/sintetico/pcb
+python scripts/treino/treinar_yolo.py --dados datasets/sintetico/pcb/pcb.yaml --modelo yolov8n.yaml --epocas 30 --dispositivo cpu
+python scripts/treino/ajustar_anomalias.py --pasta-normais datasets/sintetico/normais --modelo-placa SINTETICA
 ```
 
 ## 6. Garantias de projeto (Seção 12) e onde são testadas
@@ -154,10 +159,15 @@ python scripts/ajustar_anomalias.py --pasta-normais datasets/sintetico/normais -
 | Gargalo no "Revisar 1ª" | Máx. 1 reprocessamento, timeout de 3 s | `test_revisar_1_no_maximo_uma_vez` |
 | Banco × disco | Imagem com UUID e fsync antes do commit; rollback remove arquivos | `test_banco_disco_sem_orfaos` |
 | Contaminação do retreino | Só correções aprovadas e sem pendências são exportadas | `test_curadoria_exporta_somente_aprovadas` |
+| Treinamento de dados (80/10/10 e anomalias) | Validação/limpeza de rótulos, proteção *zip slip*, backup `.pt.bak` e RBAC | `tests/test_training.py` |
 
 ```bash
 pip install -r requirements-dev.txt && pytest
 ```
+
+### Convenções de código (Clean Code)
+- **Organização por responsabilidade:** `app/visao/`, `app/dados/`, `app/servicos/`, `app/avaliacao/`, `app/static/{css,js}/` e `scripts/{dados,treino,avaliacao,operacao,demo,teste_humano}/`.
+- **Nomes e constantes autoexplicativos:** constantes nomeadas substituem números mágicos (limites de upload, tolerâncias de IoU/sobreposição, dimensões de patches e parâmetros de interface) e variáveis seguem nomenclatura descritiva em português.
 
 ## 7. Pendências encontradas na implementação (para a versão final)
 
@@ -172,8 +182,20 @@ Veja [`docs/decisoes_e_pendencias.md`](docs/decisoes_e_pendencias.md). Os pontos
 ## 8. Estrutura
 
 ```
-app/            aplicação (FastAPI, regras, banco, visão)
-scripts/        dados, treino, avaliação, LGPD, teste com voluntários, demo sintética
+app/
+  visao/        pré-processamento, YOLO, anomalias, anotação e sugestão
+  dados/        banco SQLite, storage de imagens, metadados e LGPD
+  servicos/     fluxo de inspeção, curadoria, painel e treinamento de dados
+  avaliacao/    métricas técnicas e teste controlado com voluntários
+  templates/    páginas HTML (Jinja2)
+  static/       css/ e js/ da interface web
+scripts/
+  dados/        conversão VOC→YOLO e divisão de datasets (por placa / 80-10-10)
+  treino/       treino YOLO e ajuste do detector de anomalias
+  avaliacao/    métricas, robustez, anomalias, latência e auditoria
+  operacao/     rotinas operacionais (anonimização LGPD)
+  demo/         geração de dados sintéticos para ensaio
+  teste_humano/ geração e análise do teste com voluntários
 tests/          testes automatizados (pytest)
 docs/           arquitetura v1, rastreabilidade, protocolo, pendências
 data/ modelos/  gerados localmente (fora do Git)

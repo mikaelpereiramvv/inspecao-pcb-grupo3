@@ -6,6 +6,8 @@ data/*
 !data/.gitkeep
 modelos/*
 !modelos/.gitkeep
+*.pt
+*.pt.bak
 runs/
 datasets/
 resultados/

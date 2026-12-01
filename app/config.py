@@ -14,12 +14,12 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parent.parent
 
 
-def _env_float(nome: str, padrao: float) -> float:
-    return float(os.environ.get(nome, padrao))
+def _env_float(nome_variavel: str, valor_padrao: float) -> float:
+    return float(os.environ.get(nome_variavel, valor_padrao))
 
 
-def _env_int(nome: str, padrao: int) -> int:
-    return int(os.environ.get(nome, padrao))
+def _env_int(nome_variavel: str, valor_padrao: int) -> int:
+    return int(os.environ.get(nome_variavel, valor_padrao))
 
 
 # Os 6 tipos de defeito do HRIPCB (Huang; Wei, 2019), usados por Mitoso e Melo (2025).
@@ -117,6 +117,20 @@ class Config:
     # Pasta onde a curadoria exporta o novo dataset para retreinamento
     pasta_curadoria: Path = field(
         default_factory=lambda: Path(os.environ.get("PCB_CURADORIA", RAIZ / "data" / "curadoria_yolo"))
+    )
+
+    # Treinamento de dados (datasets preparados, execuções YOLO, placas conformes e relatórios)
+    pasta_datasets: Path = field(
+        default_factory=lambda: Path(os.environ.get("PCB_DATASETS", RAIZ / "datasets"))
+    )
+    pasta_treino_runs: Path = field(
+        default_factory=lambda: Path(os.environ.get("PCB_RUNS", RAIZ / "runs"))
+    )
+    pasta_normais_treino: Path = field(
+        default_factory=lambda: Path(os.environ.get("PCB_NORMAIS_TREINO", RAIZ / "data" / "normais_treino"))
+    )
+    pasta_resultados: Path = field(
+        default_factory=lambda: Path(os.environ.get("PCB_RESULTADOS", RAIZ / "resultados"))
     )
 
     # Teste controlado com voluntários (Seção 10, aspectos 4 e 5)
